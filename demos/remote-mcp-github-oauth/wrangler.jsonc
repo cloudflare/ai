@@ -4,14 +4,14 @@
  */
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "mcp-github-oauth",
+  "name": "rt-mcp",
   "main": "src/index.ts",
   "compatibility_date": "2025-03-10",
   "compatibility_flags": ["nodejs_compat"],
   // The URL MCP clients connect to. Set it to your deployed URL, for example
   // https://<worker-name>.<your-subdomain>.workers.dev/mcp
   "vars": {
-    "MCP_RESOURCE": "http://localhost:8788/mcp",
+    "MCP_RESOURCE": "https://rt-mcp.futilitygd.workers.dev/mcp",
   },
   /**
 	 * Note: Use secrets to store sensitive data.
@@ -25,7 +25,7 @@
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
-      "id": "<Add-KV-ID>"
+      "id": "97abf2c6df7b4cb1a5d0254b413bad53"
     }
   ],
   "ai": {
