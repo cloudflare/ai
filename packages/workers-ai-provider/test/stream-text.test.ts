@@ -2323,6 +2323,61 @@ describe("Eager tool-input-end streaming (issue #488)", () => {
 		expect(endIdx).toBeLessThan(finishIdx);
 	});
 
+	it("should not treat an empty-arguments continuation delta as the finalization chunk", async () => {
+		const workersai = createWorkersAI({
+			binding: {
+				run: async () => {
+					return mockStream([
+						{
+							tool_calls: [
+								{
+									id: "call_1",
+									type: "function",
+									index: 0,
+									function: { name: "get_weather", arguments: "" },
+								},
+							],
+						},
+						// Some vLLM tool parsers send empty argument fragments between real ones.
+						// This one has an index, so it is not the finalization chunk.
+						{ tool_calls: [{ index: 0, function: { arguments: "" } }] },
+						{ tool_calls: [{ index: 0, function: { arguments: '{"location":' } }] },
+						{ tool_calls: [{ index: 0, function: { arguments: '"London"}' } }] },
+						{ finish_reason: "tool_calls" },
+						"[DONE]",
+					]);
+				},
+			},
+		});
+
+		const result = streamText({
+			model: workersai(TEST_MODEL),
+			prompt: "Get weather",
+			tools: {
+				get_weather: {
+					description: "Get weather",
+					inputSchema: z.object({ location: z.string() }),
+				},
+			},
+		});
+
+		const toolEvents: string[] = [];
+		const inputs: unknown[] = [];
+		for await (const chunk of result.fullStream) {
+			if (chunk.type.startsWith("tool-")) toolEvents.push(chunk.type);
+			if (chunk.type === "tool-call") inputs.push(chunk.input);
+		}
+
+		expect(toolEvents).toEqual([
+			"tool-input-start",
+			"tool-input-delta",
+			"tool-input-delta",
+			"tool-input-end",
+			"tool-call",
+		]);
+		expect(inputs).toEqual([{ location: "London" }]);
+	});
+
 	it("should handle three sequential tool calls with incremental args", async () => {
 		const workersai = createWorkersAI({
 			binding: {

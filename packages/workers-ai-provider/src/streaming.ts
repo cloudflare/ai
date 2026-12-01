@@ -49,13 +49,17 @@ export function prependStreamStart(
 
 /**
  * Check if a streaming tool call chunk is a null-finalization sentinel.
+ *
+ * The sentinel has no index. A delta with an index but no id, no name and
+ * empty arguments is an ordinary empty fragment of the current call (some vLLM
+ * tool parsers send these between real fragments), so it must not close it.
  */
 function isNullFinalizationChunk(tc: Record<string, unknown>): boolean {
 	const fn = tc.function as Record<string, unknown> | undefined;
 	const name = fn?.name ?? tc.name ?? null;
 	const args = fn?.arguments ?? tc.arguments ?? null;
 	const id = tc.id ?? null;
-	return !id && !name && (!args || args === "");
+	return tc.index == null && !id && !name && (!args || args === "");
 }
 
 /**
