@@ -5,6 +5,16 @@ import { createMcpHandler, getMcpAuthContext } from "agents/mcp/server";
 import { Octokit } from "octokit";
 import { z } from "zod";
 import { GitHubHandler } from "./github-handler";
+import {
+	MAX_FILE_BYTES,
+	UserError,
+	cleanPath,
+	cleanRef,
+	failure,
+	ok,
+	visible,
+} from "./guards";
+import { registerWriteTools } from "./write-tools";
 
 // Context from the auth process, encrypted and stored in the auth token.
 type Props = {
@@ -15,81 +25,14 @@ type Props = {
 };
 
 // ---------------------------------------------------------------------------
-// Reactor Tycoon Development MCP  -  Milestone 7: read-only project tools
+// Reactor Tycoon Development MCP  -  Milestones 7-8: read tools + controlled write tools
 //
 // The ONE repository this server may read. It is never taken from tool input.
 // ---------------------------------------------------------------------------
 const OWNER = "ReactToFutility";
 const REPO = "reactor-tycoon";
 
-const MAX_FILE_BYTES = 100_000; // refuse to return files bigger than ~100 KB
 const MAX_LIST_ENTRIES = 200; // cap directory listings
-
-// File or folder names that are never listed or read.
-const BLOCKED_NAME =
-	/(secret|password|passwd|token|credential|\.env|\.pem|\.key|\.keystore|\.jks|id_rsa)/i;
-
-// Errors we are happy to show to the user as-is.
-class UserError extends Error {}
-
-function cleanPath(input: string): string {
-	if (input.length > 300) throw new UserError("Path is too long.");
-	if (/[\u0000-\u001f\\%]/.test(input)) {
-		throw new UserError("Path contains invalid characters.");
-	}
-	if (input.startsWith("/")) {
-		throw new UserError("Use a path relative to the repository root.");
-	}
-	const parts = input.split("/").filter((p) => p.length > 0);
-	for (const part of parts) {
-		if (part === "." || part === "..") {
-			throw new UserError("Path may not contain '.' or '..' segments.");
-		}
-		if (part.startsWith(".")) {
-			throw new UserError("Hidden files and folders are not available.");
-		}
-		if (BLOCKED_NAME.test(part)) {
-			throw new UserError("That file name is not available.");
-		}
-	}
-	return parts.join("/");
-}
-
-// Reads are allowed from main and from dev/ branches only.
-function cleanRef(ref: string): string {
-	const ok =
-		ref === "main" ||
-		(ref.length <= 100 &&
-			/^dev\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(ref) &&
-			!ref.includes(".."));
-	if (!ok) throw new UserError('Branch must be "main" or start with "dev/".');
-	return ref;
-}
-
-function ok(text: string) {
-	return { content: [{ type: "text" as const, text }] };
-}
-
-function failure(err: unknown) {
-	let message = "Something went wrong.";
-	if (err instanceof UserError) {
-		message = err.message;
-	} else {
-		const status = (err as { status?: number } | null)?.status;
-		if (status === 404) message = "Not found in the repository.";
-		else if (status === 403 || status === 429) {
-			message = "GitHub refused the request (rate limit or permissions). Try again later.";
-		} else if (typeof status === "number") {
-			message = `GitHub request failed (status ${status}).`;
-		}
-	}
-	// Never include raw error objects: they could carry request details.
-	return { content: [{ type: "text" as const, text: message }], isError: true };
-}
-
-function visible(name: string): boolean {
-	return !name.startsWith(".") && !BLOCKED_NAME.test(name);
-}
 
 async function readTextFile(octokit: Octokit, path: string, ref: string) {
 	const res = await octokit.rest.repos.getContent({ owner: OWNER, repo: REPO, path, ref });
@@ -123,7 +66,7 @@ const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: fa
 function createServer() {
 	const server = new McpServer({
 		name: "Reactor Tycoon Development MCP",
-		version: "0.1.0",
+		version: "0.2.0",
 	});
 	const props = getMcpAuthContext()?.props as Props | undefined;
 
@@ -236,6 +179,25 @@ function createServer() {
 				return failure(err);
 			}
 		},
+	);
+
+	// Milestone 8: write tools (dev/ branches and pull requests only).
+	// Secrets come from Cloudflare; if they are not set, the tools fail politely.
+	const secrets = env as unknown as {
+		GH_APP_ID?: string;
+		GH_APP_INSTALLATION_ID?: string;
+		GH_APP_PRIVATE_KEY?: string;
+	};
+	registerWriteTools(
+		server,
+		{
+			owner: OWNER,
+			repo: REPO,
+			appId: secrets.GH_APP_ID,
+			installationId: secrets.GH_APP_INSTALLATION_ID,
+			privateKey: secrets.GH_APP_PRIVATE_KEY,
+		},
+		props.accessToken,
 	);
 
 	return server;
