@@ -11,11 +11,11 @@ import {
 // ---------------------------------------------------------------------------
 
 describe("createGatewayFetch", () => {
-	const mockResponse = new Response("ok", { status: 200 });
+	const mockResponse = () => new Response("ok", { status: 200 });
 
 	describe("binding config", () => {
 		const mockBinding = {
-			run: vi.fn().mockResolvedValue(mockResponse),
+			run: vi.fn().mockResolvedValue(mockResponse()),
 		};
 
 		const bindingConfig: AiGatewayBindingConfig = {
@@ -140,7 +140,7 @@ describe("createGatewayFetch", () => {
 
 	describe("credentials config", () => {
 		const originalFetch = globalThis.fetch;
-		const mockFetch = vi.fn().mockResolvedValue(mockResponse);
+		const mockFetch = vi.fn().mockResolvedValue(mockResponse());
 
 		beforeEach(() => {
 			globalThis.fetch = mockFetch;
@@ -216,7 +216,7 @@ describe("createGatewayFetch", () => {
 
 	describe("cache headers", () => {
 		const mockBinding = {
-			run: vi.fn().mockResolvedValue(mockResponse),
+			run: vi.fn().mockResolvedValue(mockResponse()),
 		};
 
 		beforeEach(() => {
@@ -309,11 +309,12 @@ describe("createGatewayFetch", () => {
 
 	describe("workers-ai provider", () => {
 		const mockBinding = {
-			run: vi.fn().mockResolvedValue(mockResponse),
+			run: vi.fn(),
 		};
 
 		beforeEach(() => {
-			mockBinding.run.mockClear();
+			mockBinding.run.mockReset();
+			mockBinding.run.mockResolvedValue(mockResponse());
 		});
 
 		it("should set endpoint to model name and strip model from query", async () => {
@@ -473,11 +474,202 @@ describe("createGatewayFetch", () => {
 			expect(request.query.seed).toBe(42);
 			expect(request.query.some_future_field).toBe("hello");
 		});
+
+		// https://github.com/cloudflare/ai/issues/543
+		it("should translate a native Workers AI JSON response into OpenAI shape", async () => {
+			const mockBinding = {
+				run: vi.fn().mockResolvedValue(
+					new Response(
+						JSON.stringify({
+							response: "Hello from gateway",
+							tool_calls: [],
+							usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					),
+				),
+			};
+			const config: AiGatewayAdapterConfig = { binding: mockBinding };
+			const fetcher = createGatewayFetch("workers-ai", config);
+
+			const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+				method: "POST",
+				body: JSON.stringify({
+					model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+					messages: [{ role: "user", content: "Hi" }],
+				}),
+			});
+
+			expect(response.ok).toBe(true);
+			const json = (await response.json()) as {
+				object: string;
+				choices: Array<{
+					message: { role: string; content: string };
+					finish_reason: string;
+				}>;
+			};
+			expect(json.object).toBe("chat.completion");
+			expect(json.choices[0]!.message.role).toBe("assistant");
+			expect(json.choices[0]!.message.content).toBe("Hello from gateway");
+			expect(json.choices[0]!.finish_reason).toBe("stop");
+		});
+
+		it("should translate native Workers AI tool calls into OpenAI shape", async () => {
+			const mockBinding = {
+				run: vi.fn().mockResolvedValue(
+					new Response(
+						JSON.stringify({
+							response: "",
+							tool_calls: [
+								{
+									id: "call_1",
+									type: "function",
+									function: {
+										name: "get_weather",
+										arguments: '{"city":"Paris"}',
+									},
+								},
+							],
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					),
+				),
+			};
+			const config: AiGatewayAdapterConfig = { binding: mockBinding };
+			const fetcher = createGatewayFetch("workers-ai", config);
+
+			const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+				method: "POST",
+				body: JSON.stringify({
+					model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+					messages: [{ role: "user", content: "Weather in Paris?" }],
+					tools: [
+						{
+							type: "function",
+							function: { name: "get_weather", parameters: {} },
+						},
+					],
+				}),
+			});
+
+			const json = (await response.json()) as {
+				choices: Array<{
+					message: {
+						tool_calls: Array<{
+							id: string;
+							type: string;
+							function: { name: string; arguments: string };
+						}>;
+					};
+					finish_reason: string;
+				}>;
+			};
+			expect(json.choices[0]!.finish_reason).toBe("tool_calls");
+			expect(json.choices[0]!.message.tool_calls[0]).toEqual({
+				id: "call_1",
+				type: "function",
+				function: { name: "get_weather", arguments: '{"city":"Paris"}' },
+			});
+		});
+
+		it("should translate a native Workers AI SSE stream into OpenAI SSE", async () => {
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(encoder.encode('data: {"response":"Hello"}\n\n'));
+					controller.enqueue(encoder.encode('data: {"response":" world"}\n\n'));
+					controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+					controller.close();
+				},
+			});
+			const mockBinding = {
+				run: vi.fn().mockResolvedValue(
+					new Response(stream, {
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					}),
+				),
+			};
+			const config: AiGatewayAdapterConfig = { binding: mockBinding };
+			const fetcher = createGatewayFetch("workers-ai", config);
+
+			const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+				method: "POST",
+				body: JSON.stringify({
+					model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+					messages: [{ role: "user", content: "Hi" }],
+					stream: true,
+				}),
+			});
+
+			expect(response.headers.get("Content-Type")).toBe("text/event-stream");
+			const text = await response.text();
+			expect(text).toContain('"object":"chat.completion.chunk"');
+			expect(text).toContain('"content":"Hello"');
+			expect(text).toContain('"content":" world"');
+			expect(text).toContain('"finish_reason":"stop"');
+			expect((text.match(/data: \[DONE\]/g) || []).length).toBe(1);
+		});
+
+		it("should pass through an already OpenAI-shaped JSON response unchanged", async () => {
+			const body = JSON.stringify({
+				id: "chatcmpl-1",
+				object: "chat.completion",
+				choices: [
+					{
+						index: 0,
+						message: { role: "assistant", content: "Hi" },
+						finish_reason: "stop",
+					},
+				],
+			});
+			const mockBinding = {
+				run: vi.fn().mockResolvedValue(
+					new Response(body, {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					}),
+				),
+			};
+			const config: AiGatewayAdapterConfig = { binding: mockBinding };
+			const fetcher = createGatewayFetch("workers-ai", config);
+
+			const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+				method: "POST",
+				body: JSON.stringify({
+					model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+					messages: [],
+				}),
+			});
+
+			expect(await response.json()).toEqual(JSON.parse(body));
+		});
+
+		it("should leave non-OK gateway responses untouched", async () => {
+			const errorResponse = new Response(JSON.stringify({ error: "bad request" }), {
+				status: 400,
+				headers: { "content-type": "application/json" },
+			});
+			const mockBinding = { run: vi.fn().mockResolvedValue(errorResponse) };
+			const config: AiGatewayAdapterConfig = { binding: mockBinding };
+			const fetcher = createGatewayFetch("workers-ai", config);
+
+			const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+				method: "POST",
+				body: JSON.stringify({
+					model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+					messages: [],
+				}),
+			});
+
+			expect(response.status).toBe(400);
+			expect(await response.json()).toEqual({ error: "bad request" });
+		});
 	});
 
 	describe("endpoint extraction", () => {
 		const mockBinding = {
-			run: vi.fn().mockResolvedValue(mockResponse),
+			run: vi.fn().mockResolvedValue(mockResponse()),
 		};
 
 		beforeEach(() => {
