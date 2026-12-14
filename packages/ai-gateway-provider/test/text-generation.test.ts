@@ -62,4 +62,28 @@ describe("Text Generation Tests", () => {
 		});
 		expect(result.text).toBe("Hello");
 	});
+
+	it("retries a REST network failure through the AI SDK", async () => {
+		server.use(
+			http.post(
+				`https://gateway.ai.cloudflare.com/v1/${TEST_ACCOUNT_ID}/${TEST_GATEWAY}`,
+				() => HttpResponse.error(),
+				{ once: true },
+			),
+		);
+		const gateway = createAiGateway({
+			accountId: TEST_ACCOUNT_ID,
+			apiKey: TEST_API_KEY,
+			gateway: TEST_GATEWAY,
+		});
+		const openai = createOpenAI({ apiKey: TEST_API_KEY });
+
+		const result = await generateText({
+			model: gateway(openai("gpt-4o-mini")),
+			prompt: "Write a greeting",
+			maxRetries: 1,
+		});
+
+		expect(result.text).toBe("Hello");
+	});
 });
