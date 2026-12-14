@@ -564,6 +564,42 @@ describe("WorkersAiTextAdapter.structuredOutput", () => {
 		expect(result.rawText).toBe('{"name":"Alice","age":30}');
 	});
 
+	// https://github.com/cloudflare/ai/issues/543 — gateway-binding mode used
+	// to forward Workers AI's native response shape straight to the OpenAI SDK,
+	// which threw "Workers AI structured output returned no choices".
+	it("should parse structured output through a gateway binding returning native Workers AI shape", async () => {
+		const gatewayBinding = {
+			run: vi.fn().mockResolvedValue(
+				new Response(
+					JSON.stringify({
+						response: '{"name":"Alice","age":30}',
+						tool_calls: [],
+						usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				),
+			),
+		};
+		const adapter = new WorkersAiTextAdapter(MODEL, { binding: gatewayBinding });
+
+		const result = await adapter.structuredOutput({
+			outputSchema: {
+				type: "object",
+				properties: {
+					name: { type: "string" },
+					age: { type: "number" },
+				},
+			},
+			chatOptions: {
+				model: MODEL,
+				messages: [{ role: "user", content: "Tell me about Alice" }],
+			},
+		} as any);
+
+		expect(result.data).toEqual({ name: "Alice", age: 30 });
+		expect(result.rawText).toBe('{"name":"Alice","age":30}');
+	});
+
 	it("should pass json_schema response_format to binding", async () => {
 		const binding = createMockBinding({ response: '{"x":1}' });
 		const adapter = new WorkersAiTextAdapter(MODEL, { binding });

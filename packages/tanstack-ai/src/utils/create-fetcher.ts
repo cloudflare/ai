@@ -277,13 +277,35 @@ export function createGatewayFetch(
 			query,
 		};
 
+		let workersAiModel: string | undefined;
+		const workersAiStream = provider === "workers-ai" && query.stream === true;
 		if (provider === "workers-ai") {
 			if (!request.endpoint.startsWith("run/")) {
 				request.endpoint = `run/${query.model}`;
 			}
+			// Capture the model before it is stripped from the query body — the
+			// response normalizer needs it to build OpenAI-compatible objects.
+			workersAiModel =
+				typeof query.model === "string"
+					? query.model
+					: request.endpoint.slice("run/".length);
 			delete query.model;
 			delete query.instructions;
 		}
+
+		const salvageContext: SalvageContext = {
+			tools: query.tools as Array<{ function: { name?: string } }> | undefined,
+			toolChoice: query.tool_choice,
+		};
+		const normalizeResponse = (response: Response): Promise<Response> =>
+			workersAiModel
+				? normalizeWorkersAiGatewayResponse(
+						response,
+						workersAiModel,
+						workersAiStream,
+						salvageContext,
+					)
+				: Promise.resolve(response);
 
 		if (config.apiKey) {
 			request.headers["authorization"] = `Bearer ${config.apiKey}`;
@@ -294,7 +316,9 @@ export function createGatewayFetch(
 				config.binding as {
 					run(req: unknown, opts?: { signal?: AbortSignal }): Promise<Response>;
 				}
-			).run(request, { signal: init?.signal ?? undefined });
+			)
+				.run(request, { signal: init?.signal ?? undefined })
+				.then(normalizeResponse);
 		}
 
 		return fetch(
@@ -311,8 +335,66 @@ export function createGatewayFetch(
 				},
 				body: JSON.stringify(request),
 			},
-		);
+		).then(normalizeResponse);
 	};
+}
+
+/**
+ * Workers AI requests routed through the AI Gateway universal endpoint
+ * (`run/<model>`) return Workers AI's native response shape
+ * (`{ response, tool_calls?, usage? }` or native SSE chunks), while the OpenAI
+ * SDK driving the TanStack adapter expects OpenAI Chat Completions objects
+ * (`{ choices: [...] }` / OpenAI-shaped SSE). Translate the gateway response
+ * the same way the direct-binding shim does. See cloudflare/ai#543.
+ *
+ * Non-OK responses are returned untouched so the SDK can inspect the status
+ * and retry appropriately. Responses that are already OpenAI-shaped pass
+ * through unchanged.
+ */
+async function normalizeWorkersAiGatewayResponse(
+	response: Response,
+	model: string,
+	streamRequested: boolean,
+	salvageContext?: SalvageContext,
+): Promise<Response> {
+	if (!response.ok) return response;
+
+	const passthrough = (text: string): Response =>
+		new Response(text, {
+			status: response.status,
+			statusText: response.statusText,
+			headers: response.headers,
+		});
+
+	const contentType = response.headers?.get?.("content-type") ?? "";
+	if (streamRequested && response.body && contentType.includes("text/event-stream")) {
+		return new Response(transformWorkersAiStream(response.body, model), {
+			status: response.status,
+			statusText: response.statusText,
+			headers: {
+				"Content-Type": "text/event-stream",
+				"Cache-Control": "no-cache",
+			},
+		});
+	}
+
+	const text = await response.text();
+	let json: unknown;
+	try {
+		json = JSON.parse(text);
+	} catch {
+		return passthrough(text);
+	}
+
+	// Already OpenAI-shaped, or a non-chat Workers AI response (e.g.
+	// embeddings return `{ shape, data }`) — leave it untouched.
+	if (typeof json !== "object" || json === null) return passthrough(text);
+	const record = json as Record<string, unknown>;
+	if (Array.isArray(record.choices) || (!("response" in record) && !("tool_calls" in record))) {
+		return passthrough(text);
+	}
+
+	return wrapWorkersAiResultAsOpenAI(json, model, salvageContext);
 }
 
 // ---------------------------------------------------------------------------
