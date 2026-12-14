@@ -66,9 +66,12 @@ When you open Claude a browser window should open and allow you to login. You sh
 
 ## Deploy to Cloudflare
 
-1. `npx wrangler@latest kv namespace create remote-mcp-server-oauth-kv`
-2. Follow the guidance to add the kv namespace ID to `wrangler.jsonc`
-3. `npm run deploy`
+Run these steps from `demos/remote-mcp-server`.
+
+1. Run `npx wrangler kv namespace create OAUTH_KV` and copy the namespace ID from Wrangler's output.
+2. In `wrangler.jsonc`, replace the placeholder `id` in the existing `kv_namespaces` entry. Keep `"binding": "OAUTH_KV"` even if you use a different namespace name. The OAuth provider uses this binding to access KV.
+3. Set `vars.MCP_RESOURCE` to the deployed MCP endpoint, for example `https://<worker-name>.<your-subdomain>.workers.dev/mcp`.
+4. Run `npm run deploy`.
 
 ## Call your newly deployed remote MCP server from a remote MCP client
 
