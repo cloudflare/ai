@@ -1,10 +1,11 @@
 import {
 	applyGatewayCacheHeaders,
 	createResumableStream,
+	isAbortError,
 	type ResumableStreamOptions,
 	type ResumeExpiredPolicy,
 } from "@cloudflare/gateway-core";
-import type { LanguageModelV4 } from "@ai-sdk/provider";
+import { APICallError, type LanguageModelV4 } from "@ai-sdk/provider";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { CF_TEMP_TOKEN } from "./auth";
 import { providers } from "./providers";
@@ -180,15 +181,32 @@ export class AiGatewayChatLanguageModel implements LanguageModelV4 {
 		} else {
 			headers.set("Content-Type", "application/json");
 			headers.set("cf-aig-authorization", `Bearer ${this.config.apiKey}`);
-			resp = await fetch(
-				`https://gateway.ai.cloudflare.com/v1/${this.config.accountId}/${this.config.gateway}`,
-				{
-					body: JSON.stringify(body),
-					headers: headers,
+			const url = `https://gateway.ai.cloudflare.com/v1/${this.config.accountId}/${this.config.gateway}`;
+			const requestBody = JSON.stringify(body);
+			try {
+				resp = await fetch(url, {
+					body: requestBody,
+					headers,
 					method: "POST",
 					signal: options.abortSignal,
-				},
-			);
+				});
+			} catch (error) {
+				if (
+					options.abortSignal?.aborted ||
+					isAbortError(error) ||
+					APICallError.isInstance(error)
+				) {
+					throw error;
+				}
+				throw new APICallError({
+					message: "Cannot connect to AI Gateway",
+					url,
+					// The gateway request body can include upstream API keys in its headers.
+					requestBodyValues: undefined,
+					cause: error,
+					isRetryable: true,
+				});
+			}
 		}
 
 		// Error handling: the gateway signals a missing gateway (2001) or failed
