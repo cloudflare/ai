@@ -363,6 +363,21 @@ function wrapWorkersAiResultAsOpenAI(
 	model: string,
 	salvageContext?: SalvageContext,
 ): Response {
+	// Some Workers AI models/run endpoints return an OpenAI-shaped
+	// `chat.completion` body (`{ choices: [...] }`) even on the binding run
+	// path. Pass it through untouched instead of treating it as the native
+	// `{ response }` shape, which would discard the completion content.
+	// See https://github.com/cloudflare/ai/issues/628.
+	if (
+		typeof result === "object" &&
+		result !== null &&
+		Array.isArray((result as { choices?: unknown }).choices)
+	) {
+		return new Response(JSON.stringify(result), {
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+
 	const responseObj =
 		typeof result === "object" && result !== null
 			? (result as Record<string, unknown>)

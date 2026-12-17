@@ -564,6 +564,40 @@ describe("WorkersAiTextAdapter.structuredOutput", () => {
 		expect(result.rawText).toBe('{"name":"Alice","age":30}');
 	});
 
+	// https://github.com/cloudflare/ai/issues/628 — models whose binding.run
+	// returns an OpenAI-shaped chat.completion body must not lose their content.
+	it("should parse structured output when binding.run returns an OpenAI-shaped response", async () => {
+		const binding = createMockBinding({
+			id: "chatcmpl-123",
+			object: "chat.completion",
+			choices: [
+				{
+					index: 0,
+					message: { role: "assistant", content: '{"name":"Alice","age":30}' },
+					finish_reason: "stop",
+				},
+			],
+		});
+		const adapter = new WorkersAiTextAdapter(MODEL, { binding });
+
+		const result = await adapter.structuredOutput({
+			outputSchema: {
+				type: "object",
+				properties: {
+					name: { type: "string" },
+					age: { type: "number" },
+				},
+			},
+			chatOptions: {
+				model: MODEL,
+				messages: [{ role: "user", content: "Tell me about Alice" }],
+			},
+		} as any);
+
+		expect(result.data).toEqual({ name: "Alice", age: 30 });
+		expect(result.rawText).toBe('{"name":"Alice","age":30}');
+	});
+
 	it("should pass json_schema response_format to binding", async () => {
 		const binding = createMockBinding({ response: '{"x":1}' });
 		const adapter = new WorkersAiTextAdapter(MODEL, { binding });
