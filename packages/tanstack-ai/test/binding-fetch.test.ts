@@ -116,6 +116,42 @@ describe("createWorkersAiBindingFetch", () => {
 		expect(json.choices[0]!.message.content).toBe("");
 	});
 
+	// https://github.com/cloudflare/ai/issues/628
+	it("should pass through an OpenAI-shaped non-streaming binding response untouched", async () => {
+		const openAiResponse = {
+			id: "chatcmpl-123",
+			object: "chat.completion",
+			created: 1700000000,
+			model: "@cf/meta/llama-4-scout-17b-16e-instruct",
+			choices: [
+				{
+					index: 0,
+					message: { role: "assistant", content: '{"id":"A1"}' },
+					finish_reason: "stop",
+				},
+			],
+			usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+		};
+		const binding = mockBinding(vi.fn().mockResolvedValue(openAiResponse));
+
+		const fetcher = createWorkersAiBindingFetch(binding);
+
+		const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+			method: "POST",
+			body: JSON.stringify({
+				model: "@cf/meta/llama-4-scout-17b-16e-instruct",
+				messages: [{ role: "user", content: "Hi" }],
+				response_format: {
+					type: "json_schema",
+					json_schema: { name: "structured_output", schema: { type: "object" } },
+				},
+			}),
+		});
+
+		expect(response.headers.get("Content-Type")).toBe("application/json");
+		expect(await response.json()).toEqual(openAiResponse);
+	});
+
 	it("should pass max_tokens to binding when provided", async () => {
 		const binding = mockBinding(vi.fn().mockResolvedValue({ response: "ok" }));
 
