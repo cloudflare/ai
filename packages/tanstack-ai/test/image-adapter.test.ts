@@ -250,6 +250,51 @@ describe("WorkersAiImageAdapter", () => {
 		vi.doUnmock("../src/utils/create-fetcher");
 	});
 
+	// flux-1-schnell, lucid-origin and others answer with JSON holding a base64
+	// image rather than with raw image bytes.
+	it("generateViaRest: reads the base64 image from a JSON response", async () => {
+		const { WorkersAiImageAdapter } = await import("../src/adapters/workers-ai-image");
+		const b64 = btoa("fake-image");
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = vi
+			.fn()
+			.mockResolvedValue(Response.json({ result: { image: b64 }, success: true })) as any;
+
+		try {
+			const model = "@cf/black-forest-labs/flux-1-schnell";
+			const adapter = new WorkersAiImageAdapter({ accountId: "abc", apiKey: "key" }, model);
+			const result = await adapter.generateImages({ model, prompt: "a cat", logger });
+
+			expect(result.images).toEqual([{ b64Json: b64 }]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	it.each([
+		["wrapped in result", (image: string) => ({ result: { image }, success: true })],
+		["unwrapped", (image: string) => ({ image })],
+	])("generateViaGateway: reads the base64 image from a JSON response (%s)", async (_, body) => {
+		const b64 = btoa("fake-image");
+		vi.resetModules();
+		vi.doMock("../src/utils/create-fetcher", async (importOriginal) => {
+			const actual = await importOriginal<typeof import("../src/utils/create-fetcher")>();
+			return { ...actual, createGatewayFetch: () => async () => Response.json(body(b64)) };
+		});
+
+		const { WorkersAiImageAdapter } = await import("../src/adapters/workers-ai-image");
+		const model = "@cf/black-forest-labs/flux-1-schnell";
+		const adapter = new WorkersAiImageAdapter(
+			{ accountId: "abc", gatewayId: "gw", cfApiKey: "tok" },
+			model,
+		);
+		const result = await adapter.generateImages({ model, prompt: "a cat", logger });
+
+		expect(result.images).toEqual([{ b64Json: b64 }]);
+
+		vi.doUnmock("../src/utils/create-fetcher");
+	});
+
 	it("generateViaGateway: throws on non-ok response", async () => {
 		// 502 is retryable, so return a fresh Response per attempt (a single
 		// Response instance can only have its body read once).

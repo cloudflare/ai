@@ -73,3 +73,20 @@ export async function binaryToBase64(
 		`Unexpected binary response format from Workers AI (expected Uint8Array, ArrayBuffer, ReadableStream, or { ${binaryKey}: string })`,
 	);
 }
+
+/**
+ * Read an HTTP response from Workers AI (REST or gateway) as a base64 string.
+ *
+ * Depending on the model, the body is either the raw bytes or JSON with a base64
+ * field, which the REST API wraps in `{ success, result: {...} }`.
+ */
+export async function responseToBase64(
+	response: Response,
+	binaryKey: string = "image",
+): Promise<string> {
+	if (response.headers.get("content-type")?.includes("application/json")) {
+		const data = (await response.json()) as Record<string, unknown>;
+		return binaryToBase64(data.result ?? data, binaryKey);
+	}
+	return uint8ArrayToBase64(new Uint8Array(await response.arrayBuffer()));
+}
