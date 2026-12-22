@@ -187,6 +187,26 @@ describe("WorkersAiTTSAdapter", () => {
 		}
 	});
 
+	// Some models answer with JSON holding base64 audio (see AiTextToSpeechOutput).
+	it("generateSpeech via REST: reads the base64 audio from a JSON response", async () => {
+		const { WorkersAiTTSAdapter } = await import("../src/adapters/workers-ai-tts");
+		const b64 = btoa("fake-audio");
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = vi
+			.fn()
+			.mockResolvedValue(Response.json({ result: { audio: b64 }, success: true })) as any;
+
+		try {
+			const model = "@cf/myshell-ai/melotts";
+			const adapter = new WorkersAiTTSAdapter({ accountId: "abc", apiKey: "key" }, model);
+			const result = await adapter.generateSpeech({ model, text: "Hello world", logger });
+
+			expect(result.audio).toBe(b64);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	it("generateSpeech via REST: throws on non-ok response", async () => {
 		const { WorkersAiTTSAdapter } = await import("../src/adapters/workers-ai-tts");
 

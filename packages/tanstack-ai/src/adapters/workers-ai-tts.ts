@@ -11,7 +11,7 @@ import {
 	validateWorkersAiConfig,
 } from "../utils/create-fetcher";
 import { workersAiRestFetch } from "../utils/workers-ai-rest";
-import { binaryToBase64, uint8ArrayToBase64 } from "../utils/binary";
+import { binaryToBase64, responseToBase64 } from "../utils/binary";
 import { errorFromResponse, normalizeBindingError, withWorkersAiRetry } from "../utils/errors";
 
 // ---------------------------------------------------------------------------
@@ -101,9 +101,7 @@ export class WorkersAiTTSAdapter extends BaseTTSAdapter<WorkersAiTTSModel> {
 			},
 		);
 
-		// Workers AI TTS returns audio bytes directly
-		const buffer = await response.arrayBuffer();
-		return this.wrapAudioResult(new Uint8Array(buffer), format);
+		return this.wrapAudioResult(await responseToBase64(response, "audio"), format);
 	}
 
 	private async generateViaGateway(
@@ -131,8 +129,7 @@ export class WorkersAiTTSAdapter extends BaseTTSAdapter<WorkersAiTTSModel> {
 			throw errorFromResponse(response, errorText, "Workers AI TTS gateway");
 		}
 
-		const buffer = await response.arrayBuffer();
-		return this.wrapAudioResult(new Uint8Array(buffer), format);
+		return this.wrapAudioResult(await responseToBase64(response, "audio"), format);
 	}
 
 	/**
@@ -154,11 +151,11 @@ export class WorkersAiTTSAdapter extends BaseTTSAdapter<WorkersAiTTSModel> {
 		};
 	}
 
-	private wrapAudioResult(bytes: Uint8Array, format: string | undefined): TTSResult {
+	private wrapAudioResult(b64: string, format: string | undefined): TTSResult {
 		return {
 			id: this.generateId(),
 			model: this.model,
-			audio: uint8ArrayToBase64(bytes),
+			audio: b64,
 			format: format ?? "mp3",
 			contentType: `audio/${format ?? "mp3"}`,
 		};

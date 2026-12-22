@@ -12,7 +12,7 @@ import {
 	validateWorkersAiConfig,
 } from "../utils/create-fetcher";
 import { workersAiRestFetch } from "../utils/workers-ai-rest";
-import { binaryToBase64, uint8ArrayToBase64 } from "../utils/binary";
+import { binaryToBase64, responseToBase64 } from "../utils/binary";
 import { errorFromResponse, normalizeBindingError, withWorkersAiRetry } from "../utils/errors";
 import type { WorkersAiDirectCredentialsConfig } from "../utils/create-fetcher";
 
@@ -110,8 +110,7 @@ export class WorkersAiImageAdapter extends BaseImageAdapter<WorkersAiImageModel>
 			},
 		);
 
-		const buffer = await response.arrayBuffer();
-		return this.wrapResult(uint8ArrayToBase64(new Uint8Array(buffer)));
+		return this.wrapResult(await responseToBase64(response, "image"));
 	}
 
 	private async generateViaGateway(
@@ -138,8 +137,7 @@ export class WorkersAiImageAdapter extends BaseImageAdapter<WorkersAiImageModel>
 			throw errorFromResponse(response, errorText, "Workers AI image gateway");
 		}
 
-		const buffer = await response.arrayBuffer();
-		return this.wrapResult(uint8ArrayToBase64(new Uint8Array(buffer)));
+		return this.wrapResult(await responseToBase64(response, "image"));
 	}
 
 	/** Wrap a base64 image string into the standard ImageGenerationResult. */
