@@ -4,6 +4,7 @@ import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CF_TEMP_TOKEN } from "../src/auth";
 import { createOpenAI } from "../src/providers/openai";
+import { createUnified } from "../src/providers/unified";
 import { createAiGateway } from "../src";
 
 const TEST_ACCOUNT_ID = "test-account-id";
@@ -84,6 +85,101 @@ describe("REST request shaping", () => {
 
 		// The fake upstream token never leaves the provider.
 		expect(JSON.stringify(captured.body)).not.toContain(CF_TEMP_TOKEN);
+	});
+
+	it.each([
+		["openai/o1-mini", true],
+		["openai/o3-2025-04-16", true],
+		["openai/o4-mini", true],
+		["openai/gpt-5.1", true],
+		["openai/gpt-5-chat-latest", false],
+		["openai/gpt-4o-mini", false],
+		["openai/o1custom", false],
+		["other/o1-mini", false],
+	])("shapes the unified token limit for %s", async (modelId, reasoning) => {
+		server.use(
+			http.post(GATEWAY_URL, async ({ request }) => {
+				captured.body = await request.json();
+				return HttpResponse.json({
+					id: "chatcmpl-test",
+					object: "chat.completion",
+					created: 1,
+					model: modelId,
+					choices: [
+						{
+							index: 0,
+							message: { role: "assistant", content: "ok" },
+							finish_reason: "stop",
+						},
+					],
+					usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+				});
+			}),
+		);
+		const gateway = createAiGateway({
+			accountId: TEST_ACCOUNT_ID,
+			apiKey: TEST_API_KEY,
+			gateway: TEST_GATEWAY,
+		});
+		await generateText({
+			model: gateway(createUnified()(modelId)),
+			prompt: "hi",
+			maxOutputTokens: 100,
+			maxRetries: 0,
+		});
+		const query = (captured.body as Array<{ query: Record<string, unknown> }>)[0]?.query;
+		expect(query).toBeDefined();
+		if (reasoning) {
+			expect(query?.max_completion_tokens).toBe(100);
+			expect(query).not.toHaveProperty("max_tokens");
+		} else {
+			expect(query?.max_tokens).toBe(100);
+			expect(query).not.toHaveProperty("max_completion_tokens");
+		}
+	});
+
+	it("keeps a caller's explicit completion limit and other request transforms", async () => {
+		server.use(
+			http.post(GATEWAY_URL, async ({ request }) => {
+				captured.body = await request.json();
+				return HttpResponse.json({
+					id: "chatcmpl-test",
+					object: "chat.completion",
+					created: 1,
+					model: "openai/o1-mini",
+					choices: [
+						{
+							index: 0,
+							message: { role: "assistant", content: "ok" },
+							finish_reason: "stop",
+						},
+					],
+					usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+				});
+			}),
+		);
+		const gateway = createAiGateway({
+			accountId: TEST_ACCOUNT_ID,
+			apiKey: TEST_API_KEY,
+			gateway: TEST_GATEWAY,
+		});
+		const unified = createUnified({
+			transformRequestBody: (body) => ({
+				...body,
+				max_completion_tokens: 42,
+				metadata: { key: "value" },
+			}),
+		});
+		await generateText({
+			model: gateway(unified("openai/o1-mini")),
+			prompt: "hi",
+			maxOutputTokens: 100,
+			maxRetries: 0,
+		});
+		const query = (captured.body as Array<{ query: Record<string, unknown> }>)[0]?.query;
+		expect(query?.max_completion_tokens).toBe(42);
+		expect(query?.metadata).toEqual({ key: "value" });
+		expect(query).not.toHaveProperty("max_tokens");
 	});
 
 	it("merges gateway options into the request headers (cf-aig-*)", async () => {
