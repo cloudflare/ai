@@ -813,9 +813,12 @@ function transformWorkersAiStream(
 							);
 						}
 					}
-				} catch (e) {
-					// Log malformed SSE events for debugging; don't break the stream.
-					console.warn("[tanstack-ai] failed to parse SSE event:", data, e);
+				} catch (error) {
+					// Log parse failure metadata without raw SSE payload; don't break the stream.
+					console.warn(
+						`[tanstack-ai] failed to parse SSE event (${data.length} chars):`,
+						error instanceof Error ? error.name : typeof error,
+					);
 				}
 			},
 			flush(controller) {

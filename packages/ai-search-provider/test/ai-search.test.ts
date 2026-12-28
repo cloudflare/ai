@@ -286,4 +286,45 @@ describe("createAISearchNamespace", () => {
 		expect(source.id).toBe("chunk-1");
 		expect(source.url).toBe("guide.md");
 	});
+
+	it("does not log raw SSE event data when JSON parsing fails", async () => {
+		const secretFragment = "SECRET_AI_SEARCH_CONVERSATION_9942";
+		const malformedPayload = `{"choices":[{"delta":{"content":"${secretFragment}`;
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		try {
+			const { instance } = createMockInstance();
+			(instance.chatCompletions as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+				createStream([
+					`data: ${JSON.stringify({ choices: [{ delta: { content: "Safe " } }] })}\n\n`,
+					`data: ${malformedPayload}\n\n`,
+					`data: ${JSON.stringify({ choices: [{ delta: { content: "output" } }] })}\n\n`,
+					"data: [DONE]\n\n",
+				]),
+			);
+			const namespace = createMockNamespace(instance);
+			const docs = createAISearchNamespace({ binding: namespace }).get("docs");
+
+			const result = streamText({
+				model: docs.chat(),
+				messages: [{ role: "user", content: "Hello" }],
+			});
+
+			let text = "";
+			for await (const delta of result.textStream) {
+				text += delta;
+			}
+
+			expect(text).toBe("Safe output");
+			expect(warnSpy).toHaveBeenCalledOnce();
+			const logged = warnSpy.mock.calls[0]!.map((arg) => String(arg)).join(" ");
+			expect(logged).toContain(
+				`[ai-search-provider] failed to parse SSE event (${malformedPayload.length} chars):`,
+			);
+			expect(logged).toContain("SyntaxError");
+			expect(logged).not.toContain(secretFragment);
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
 });

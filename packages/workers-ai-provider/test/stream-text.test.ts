@@ -2,7 +2,7 @@ import { TextEncoder } from "node:util";
 import { streamText } from "ai";
 import { type DefaultBodyType, http } from "msw";
 import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod/v4";
 import { createWorkersAI } from "../src/index";
 import { toWorkersAIToolCallId } from "../src/utils";
@@ -524,6 +524,48 @@ describe("Binding - Streaming Text Tests", () => {
 		// The second chunk is missing 'response', so it is skipped
 		// The first and third chunks are appended => "Hello world!"
 		expect(finalText).toBe("Hello world!");
+	});
+
+	it("should not log raw SSE event data when JSON parsing fails", async () => {
+		const secretFragment = "SECRET_USER_CONVERSATION_FRAGMENT_9941";
+		const malformedPayload = `{"response":"${secretFragment}`;
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		try {
+			const workersai = createWorkersAI({
+				binding: {
+					run: async (_modelName: string, _inputs: any, _options?: any) => {
+						return mockStream([
+							{ response: "Hello " },
+							malformedPayload,
+							{ response: "world!" },
+							"[DONE]",
+						]);
+					},
+				},
+			});
+
+			const result = streamText({
+				model: workersai(TEST_MODEL),
+				prompt: "Test malformed SSE warning privacy",
+			});
+
+			let finalText = "";
+			for await (const chunk of result.textStream) {
+				finalText += chunk;
+			}
+
+			expect(finalText).toBe("Hello world!");
+			expect(warnSpy).toHaveBeenCalledOnce();
+			const logged = warnSpy.mock.calls[0]!.map((arg) => String(arg)).join(" ");
+			expect(logged).toContain(
+				`[workers-ai-provider] failed to parse SSE event (${malformedPayload.length} chars):`,
+			);
+			expect(logged).toContain("SyntaxError");
+			expect(logged).not.toContain(secretFragment);
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 
 	it("should pass through additional options to the AI run method in the mock", async () => {

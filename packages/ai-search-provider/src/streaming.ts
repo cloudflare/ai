@@ -129,8 +129,11 @@ export function getMappedAISearchStream(
 				let chunk: unknown;
 				try {
 					chunk = JSON.parse(event.data);
-				} catch {
-					console.warn("[ai-search-provider] failed to parse SSE event:", event.data);
+				} catch (error) {
+					console.warn(
+						`[ai-search-provider] failed to parse SSE event (${event.data.length} chars):`,
+						error instanceof Error ? error.name : typeof error,
+					);
 					return;
 				}
 
