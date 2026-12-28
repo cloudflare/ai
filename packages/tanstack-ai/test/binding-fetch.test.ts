@@ -1051,3 +1051,56 @@ describe("createWorkersAiBindingFetch — catalog slug gateway defaulting", () =
 		expect(opts).toMatchObject({ gateway: { id: "my-gw" } });
 	});
 });
+
+describe("createWorkersAiBindingFetch — malformed SSE logging", () => {
+	it("should not log raw SSE event data when JSON parsing fails", async () => {
+		const secretFragment = "SECRET_TANSTACK_STREAM_FRAGMENT_9943";
+		const malformedPayload = `{"response":"${secretFragment}`;
+		const encoder = new TextEncoder();
+		const stream = new ReadableStream({
+			start(controller) {
+				controller.enqueue(encoder.encode('data: {"response":"Hello"}\n\n'));
+				controller.enqueue(encoder.encode(`data: ${malformedPayload}\n\n`));
+				controller.enqueue(encoder.encode('data: {"response":" world"}\n\n'));
+				controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+				controller.close();
+			},
+		});
+
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const binding = mockBinding(vi.fn().mockResolvedValue(stream));
+			const fetcher = createWorkersAiBindingFetch(binding);
+
+			const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+				method: "POST",
+				body: JSON.stringify({
+					model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+					messages: [{ role: "user", content: "Hi" }],
+					stream: true,
+				}),
+			});
+
+			const reader = response.body!.getReader();
+			const decoder = new TextDecoder();
+			let text = "";
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				text += decoder.decode(value, { stream: true });
+			}
+
+			expect(text).toContain('"content":"Hello"');
+			expect(text).toContain('"content":" world"');
+			expect(warnSpy).toHaveBeenCalledOnce();
+			const logged = warnSpy.mock.calls[0]!.map((arg) => String(arg)).join(" ");
+			expect(logged).toContain(
+				`[tanstack-ai] failed to parse SSE event (${malformedPayload.length} chars):`,
+			);
+			expect(logged).toContain("SyntaxError");
+			expect(logged).not.toContain(secretFragment);
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
+});

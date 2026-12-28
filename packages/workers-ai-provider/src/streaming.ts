@@ -138,8 +138,11 @@ export function getMappedStream(
 				let chunk: Record<string, unknown>;
 				try {
 					chunk = JSON.parse(data);
-				} catch {
-					console.warn("[workers-ai-provider] failed to parse SSE event:", data);
+				} catch (error) {
+					console.warn(
+						`[workers-ai-provider] failed to parse SSE event (${data.length} chars):`,
+						error instanceof Error ? error.name : typeof error,
+					);
 					return;
 				}
 
