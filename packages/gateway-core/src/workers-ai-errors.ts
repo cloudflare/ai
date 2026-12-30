@@ -29,9 +29,11 @@ export const WORKERS_AI_ERROR_CODE_TO_STATUS: Record<number, number> = {
 	5016: 403, // Model agreement not accepted
 	3023: 403, // Account blocked
 	3041: 403, // Account not allowed for private model
+	5035: 403, // Model requires Workers Paid plan
 	5019: 405, // Deprecated SDK version
 	5005: 405, // LoRa unsupported
 	3042: 404, // Invalid model ID
+	5028: 410, // Model deprecated
 	3006: 413, // Request too large
 	3007: 408, // Timeout
 	3008: 408, // Aborted

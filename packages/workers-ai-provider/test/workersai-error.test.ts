@@ -67,6 +67,18 @@ describe("normalizeBindingError", () => {
 		expect(err.isRetryable).toBe(false);
 	});
 
+	it.each([
+		[5035, 403],
+		[5028, 410],
+	])("maps documented binding code %i to a non-retryable HTTP %i", (code, status) => {
+		const cause = new Error(`${code}: documented failure`);
+		const err = normalizeBindingError(cause, ctx) as APICallError;
+		expect(err.statusCode).toBe(status);
+		expect(err.isRetryable).toBe(false);
+		expect(err.data).toEqual({ workersAIErrorCode: code });
+		expect(err.cause).toBe(cause);
+	});
+
 	it("wraps an unrecognized error as a non-retryable APICallError (no status)", () => {
 		const err = normalizeBindingError(new Error("totally unexpected"), ctx) as APICallError;
 		expect(APICallError.isInstance(err)).toBe(true);

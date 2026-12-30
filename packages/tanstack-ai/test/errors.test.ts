@@ -42,6 +42,17 @@ describe("normalizeBindingError", () => {
 		expect(err.code).toBe(3040);
 	});
 
+	it.each([
+		[5035, 403],
+		[5028, 410],
+	])("captures documented binding error %i and status %i", (code, status) => {
+		const cause = new Error(`${code}: documented failure`);
+		const err = normalizeBindingError(cause, "x") as WorkersAiRequestError;
+		expect(err.status).toBe(status);
+		expect(err.code).toBe(code);
+		expect(err.cause).toBe(cause);
+	});
+
 	it("leaves unrecognized errors without a status (so they are not retried)", () => {
 		const err = normalizeBindingError(
 			new Error("totally unexpected"),
@@ -129,6 +140,17 @@ describe("bindingErrorToResponse", () => {
 	it("turns a 5007 binding error into a 400 Response", () => {
 		const res = bindingErrorToResponse(new Error("5007: No such model"));
 		expect(res.status).toBe(400);
+	});
+
+	it.each([
+		[5035, 403],
+		[5028, 410],
+	])("turns documented binding error %i into an HTTP %i Response", async (code, status) => {
+		const response = bindingErrorToResponse(new Error(`${code}: documented failure`));
+		expect(response.status).toBe(status);
+		expect(await response.json()).toEqual({
+			error: { message: `${code}: documented failure`, type: "workers_ai_error", code },
+		});
 	});
 
 	it("re-throws aborts so the OpenAI SDK's cancellation handling fires", () => {
